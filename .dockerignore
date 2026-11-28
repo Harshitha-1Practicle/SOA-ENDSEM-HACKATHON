@@ -1,0 +1,13 @@
+.git
+.idea
+.vscode
+**/target
+**/.terraform
+**/terraform.tfstate
+**/terraform.tfstate.*
+**/.classpath
+**/.project
+**/.settings
+**/node_modules
+**/.env
+*.log

@@ -1,0 +1,286 @@
+x-service-env: &service-env
+  JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+  DB_URL: jdbc:mysql://mysql:3306/auth_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+  DB_USERNAME: healthcare
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your untracked .env file}
+  EUREKA_URL: http://discovery-server:8761/eureka/
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in your untracked .env file}
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in your untracked .env file}
+      MYSQL_DATABASE: auth_db
+      MYSQL_USER: healthcare
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your untracked .env file}
+    ports:
+      - "${MYSQL_HOST_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  discovery-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.discovery-server
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.auth-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?Set BOOTSTRAP_ADMIN_EMAIL in your untracked .env file}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD in your untracked .env file}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8085/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/AUTH-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  patient-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.patient-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/patient_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8081/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/PATIENT-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  practitioner-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.practitioner-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/practitioner_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8082/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/PRACTITIONER-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  practitioner-service-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.practitioner-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/practitioner_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SERVER_PORT: "8087"
+      SPRING_APPLICATION_NAME: practitioner-service
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      practitioner-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8087/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/PRACTITIONER-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  appointment-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.appointment-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/appointment_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8083/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/APPOINTMENT-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  appointment-service-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.appointment-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/appointment_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SERVER_PORT: "8088"
+      SPRING_APPLICATION_NAME: appointment-service
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      appointment-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8088/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/APPOINTMENT-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  prescription-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.prescription-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/prescription_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8084/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/PRESCRIPTION-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  monitoring-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.monitoring-service
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:mysql://mysql:3306/monitoring_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    depends_on:
+      mysql:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --output /dev/null http://localhost:8086/actuator/health && curl --fail --silent --output /dev/null http://discovery-server:8761/eureka/apps/MONITORING-SERVICE"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.api-gateway
+      network: host
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in your untracked .env file}
+      REDIS_HOST: redis
+    ports:
+      - "8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      patient-service:
+        condition: service_healthy
+      practitioner-service:
+        condition: service_healthy
+      practitioner-service-2:
+        condition: service_healthy
+      appointment-service:
+        condition: service_healthy
+      appointment-service-2:
+        condition: service_healthy
+      prescription-service:
+        condition: service_healthy
+      monitoring-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+volumes:
+  mysql_data:
